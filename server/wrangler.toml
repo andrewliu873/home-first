@@ -2,6 +2,7 @@ name = "home-first"
 main = "src/index.js"
 compatibility_date = "2026-08-01"
 
+# Change SITE to the address of your own copy of the game
 [vars]
 SITE = "https://andrewliu873.github.io"   # the address of the game
 SEN_PER_GAME = "3"

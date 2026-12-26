@@ -3,7 +3,7 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 const SECRET = 'a-secret-only-for-tests', src = readFileSync('src/index.js', 'utf8');
 const make = (o = {}, clock = 0) => new Miniflare({ modules: true, script: clock ? src.replaceAll('Date.now()', `(Date.now()+${clock})`) : src, compatibilityDate: '2026-04-01', durableObjects: { LEDGER: { className: 'Ledger', useSQLite: true } }, ...(o.persist ? { durableObjectsPersist: o.persist } : {}),
-  bindings: { SECRET, SITE: 'https://game.test', SEN_PER_GAME: '3', DAILY_CAP_SEN: '3000', PAID_PER_NETWORK: '30', PLAYERS_PER_NETWORK: '60', MIN_SECONDS: '0', TEAMS: 'klang-paws,ipoh-cat-home', ...o.env } });
+  bindings: JSON.parse(JSON.stringify({ SECRET, SITE: 'https://game.test', SEN_PER_GAME: '3', DAILY_CAP_SEN: '3000', PAID_PER_NETWORK: '30', PLAYERS_PER_NETWORK: '60', MIN_SECONDS: '0', TEAMS: 'klang-paws,ipoh-cat-home', ...o.env })) });
 const api = mf => async (path, body, ip = '1.1.1.1', from) => { const r = await mf.dispatchFetch('http://x' + path, body !== undefined ? { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body), headers: { 'cf-connecting-ip': ip, ...(from ? { origin: from } : {}) } } : {}); return { s: r.status, cors: r.headers.get('access-control-allow-origin'), ...(await r.json()) } };
 const picks = [0, 1, 0, 1, 1], many = (n, f) => Promise.all(Array.from({ length: n }, (_, i) => f(i))), ok = t => console.log('ok  ' + t);
 
@@ -39,6 +39,9 @@ const { mkdtempSync } = await import('node:fs'), { tmpdir } = await import('node
 mf = make({ persist: dir }); call = api(mf); p = await call('/start', {}); await call('/finish', { ...p, picks }); await mf.dispose();
 mf = make({ persist: dir }, 864e5); call = api(mf); assert.equal((await call('/finish', { id: p.id, sig: p.sig, picks })).error, 'not started'); q = await call('/start', p); assert.equal(q.id, p.id); r = await call('/finish', { ...q, picks }); assert(r.paid && r.raisedSen === 3); ok('the same player can be paid again the next day, after starting again'); await mf.dispose();
 mf = make({ persist: dir }, 30 * 864e5); call = api(mf); r = await call('/start', p); assert.equal(r.week.games, 0); r = await call('/finish', { ...r, picks }); assert(r.paid && r.week.games === 1); ok('a month later the old detail is gone and the week starts from zero'); await mf.dispose();
+const d3 = mkdtempSync(tmpdir() + '/hf-'), bare = { persist: d3, env: { SECRET: undefined } };
+mf = make(bare); call = api(mf); p = await call('/start', {}); q = await call('/start', {}, '4.4.4.4'); assert(p.s === 200 && q.s === 200 && p.sig !== q.sig); assert.equal((await call('/finish', { ...p, sig: q.sig, picks })).s, 403); assert(!JSON.stringify(p).includes('secret')); await mf.dispose();
+mf = make(bare); call = api(mf); r = await call('/finish', { ...p, picks }); assert(r.paid); await mf.dispose(); ok('without a SECRET the service makes one, keeps it, and still refuses borrowed ids');
 // Midnight in Malaysia: a game begun at 23:58 can finish at 00:02, but not at 01:05
 const mid = 864e5 - (Date.now() + 288e5) % 864e5, d2 = mkdtempSync(tmpdir() + '/hf-'), D = Math.floor((Date.now() + 288e5) / 864e5);
 mf = make({ persist: d2 }, mid - 12e4); call = api(mf); p = await call('/start', {}); q = await call('/start', {}); await mf.dispose();

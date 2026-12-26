@@ -28,7 +28,13 @@ export class Ledger extends DurableObject {
       CREATE TABLE IF NOT EXISTS net(day INT, net TEXT, ids INT, paid INT, gifts INT, PRIMARY KEY(day, net)) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS total(day INT PRIMARY KEY, finished INT, paid INT, sen INT, gifts INT);
       CREATE TABLE IF NOT EXISTS team(day INT, team TEXT, n INT, PRIMARY KEY(day, team)) WITHOUT ROWID;
-      CREATE TABLE IF NOT EXISTS vote(day INT, q INT, a INT, b INT, PRIMARY KEY(day, q)) WITHOUT ROWID`);
+      CREATE TABLE IF NOT EXISTS vote(day INT, q INT, a INT, b INT, PRIMARY KEY(day, q)) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS secret(only INT PRIMARY KEY, s TEXT)`);
+  }
+  // Made once, on the first request, when no SECRET is set. It never leaves the service
+  secret() {
+    this.sql.exec('INSERT OR IGNORE INTO secret VALUES(1, ?)', hex(crypto.getRandomValues(new Uint8Array(32))));
+    return this.one('SELECT s FROM secret').s;
   }
   one(q, ...a) { return this.sql.exec(q, ...a).toArray()[0]; }
 
@@ -88,6 +94,7 @@ export class Ledger extends DurableObject {
   }
 }
 
+let made;                                                                  // the service's own secret, remembered between requests
 export default {
   async fetch(req, env) {
     let site = ''; try { site = new URL(env.SITE).origin; } catch {}
@@ -97,9 +104,9 @@ export default {
       if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
       // A missing or mistyped setting must stop payments, not remove a limit
       const whole = [env.SEN_PER_GAME, env.DAILY_CAP_SEN, env.PAID_PER_NETWORK, env.PLAYERS_PER_NETWORK, env.MIN_SECONDS].every(v => /^\d+$/.test(v));
-      if (!whole || !site || +env.SEN_PER_GAME < 1 || !env.SECRET || env.SECRET.length < 16) return out({ error: 'the payout service is not set up' }, 503);
+      if (!whole || !site || +env.SEN_PER_GAME < 1 || (env.SECRET !== undefined && env.SECRET.length < 16)) return out({ error: 'the payout service is not set up' }, 503);
       const c = { sen: +env.SEN_PER_GAME, capSen: +env.DAILY_CAP_SEN, perNet: +env.PAID_PER_NETWORK, minMs: +env.MIN_SECONDS * 1000, ids: +env.PLAYERS_PER_NETWORK };
-      const day = dayNow(), path = new URL(req.url).pathname, db = env.LEDGER.get(env.LEDGER.idFromName('main')), teams = (env.TEAMS || '').split(',').map(t => t.trim());
+      const day = dayNow(), path = new URL(req.url).pathname, db = env.LEDGER.get(env.LEDGER.idFromName('main')), SECRET = env.SECRET ?? (made ??= await db.secret()), teams = (env.TEAMS || '').split(',').map(t => t.trim());
       const full = s => ({ ...s, teams: teams.filter(Boolean).map(t => [t, (s.teams.find(x => x[0] === t) || [0, 0])[1]]) });
       const reply = r => r.error ? out(r, r.error === 'gift limit' || r.error.startsWith('too many') ? 429 : 409) : out(full(r));
 
@@ -109,14 +116,14 @@ export default {
       const from = req.headers.get('origin'); if (from && from !== site) return out({ error: 'wrong site' }, 403);
       let b; try { b = JSON.parse(await read(req)); } catch { return out({ error: 'bad request' }, 400); }
       if (!b || typeof b !== 'object' || Array.isArray(b)) return out({ error: 'bad request' }, 400);
-      const known = typeof b.id === 'string' && b.id.length === 36 && await check(env.SECRET, `id|${b.id}`, b.sig);
+      const known = typeof b.id === 'string' && b.id.length === 36 && await check(SECRET, `id|${b.id}`, b.sig);
 
       if (path === '/start') {
         // Only a keyed hash of the address and the date is kept, for two days. Without the secret it cannot be read back or followed from day to day
         const ip = req.headers.get('cf-connecting-ip') || 'none', part = ip.includes(':') && !ip.includes('.') ? net64(ip) : ip;
-        const net = (await sign(env.SECRET, `net|${day}|${part}`)).slice(0, 20), id = known ? b.id : crypto.randomUUID();
+        const net = (await sign(SECRET, `net|${day}|${part}`)).slice(0, 20), id = known ? b.id : crypto.randomUUID();
         const r = await db.start(day, id, net, teams.includes(b.team) && b.team ? b.team : null, c.ids);
-        return r.error ? reply(r) : out({ id, sig: known ? b.sig : await sign(env.SECRET, `id|${id}`), ...full(r) });
+        return r.error ? reply(r) : out({ id, sig: known ? b.sig : await sign(SECRET, `id|${id}`), ...full(r) });
       }
       if (!known) return out({ error: 'unknown player' }, 403);
       if (path === '/gift') return [5, 10, 25, 50].includes(b.ringgit) ? reply(await db.gift(day, b.id, b.ringgit, c.perNet)) : out({ error: 'bad request' }, 400);
