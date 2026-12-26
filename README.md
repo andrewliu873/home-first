@@ -24,7 +24,7 @@ Then open http://localhost:8000.
 
 Replace `andrewliu873.github.io/home-first` in `docs/index.html` with the new address, without `https://` and without a final slash. It appears twice.
 
-Without the payout service, the site simulates the other players and says so.
+The published game talks to its own payout service, which answers only that site. On your copy, set `const API=''` to run without a service: the site then simulates the other players and says so.
 
 ## The payout service
 
@@ -32,7 +32,7 @@ It decides which finished games a sponsor pays for. It pays for one game per pla
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/andrewliu873/home-first/tree/main/server)
 
-The button copies `server/` into a repository of your own and sets the service up in your Cloudflare account. On the setup page, change `SITE` to the address of your game. Then put the address of the service into `const API=''` in `docs/index.html`.
+The button copies `server/` into a repository of your own and sets the service up in your Cloudflare account. On the setup page, change `SITE` to the address of your game. Then put the address of the service into `const API=` near the end of `docs/index.html`, in place of the one there.
 
 Or from a terminal:
 
