@@ -18,7 +18,7 @@ cd docs
 python3 -m http.server 8000
 ```
 
-Then open http://localhost:8000.
+Set `const API=''` in `docs/index.html` first, because the live payout service answers only the published site. Then open http://localhost:8000.
 
 ## Put it on another address
 
